@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#182720">
+  <meta name="description" content="拍下现场，说出想法。为广告销售制作的现场效果图原型。">
+  <title>见效 · 现场广告效果图</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true"><defs>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 2 2.6 7.4L22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6Z"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-photo" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="m3 16 5-5 6 6 3-3 4 4"/><circle cx="16" cy="8" r="1.5"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  </defs></svg>
+  <aside class="sidebar">
+    <a href="./" class="brand"><span class="brand-mark"><svg><use href="#i-spark"/></svg></span><span>见效<span class="brand-en">ON SITE</span></span></a>
+    <button class="new-project" id="newProject"><svg><use href="#i-plus"/></svg> 新建效果图</button>
+    <div class="side-caption">工作空间</div>
+    <button class="nav-item active" id="workNav"><svg><use href="#i-spark"/></svg>现场设计<span class="nav-dot"></span></button>
+    <button class="nav-item" id="historyNav"><svg><use href="#i-clock"/></svg>本次方案<span id="historyCount" class="nav-count">0</span></button>
+    <div class="side-bottom"><div class="avatar">设</div><div>销售工作台<small>现场沟通，随拍随看</small></div></div>
+  </aside>
+  <main>
+    <header class="topbar"><div class="breadcrumb">工作空间 <span>/</span> <b>现场设计</b></div><span class="prototype-tag"><i></i> 交互原型</span></header>
+    <div class="workspace">
+      <div class="heading"><div><div class="eyebrow">让客户，当场看见想法</div><h1>拍下现场，说出设计。</h1><p>门头、发光字、灯箱、玻璃贴、背景墙，一句话出效果。</p></div><div class="heading-note"><svg><use href="#i-spark"/></svg><span>从想法到眼前</span></div></div>
+      <div class="studio">
+        <section class="photo-panel" aria-label="现场照片与效果图">
+          <div class="panel-toolbar"><div class="file-title"><svg><use href="#i-photo"/></svg><span id="photoTitle">冻品供应链 · 现场照片</span></div><div class="view-tabs" role="group" aria-label="图片视图"><button id="originalTab" class="selected">现场照片</button><button id="resultTab" disabled>效果图</button></div></div>
+          <div class="photo-stage" id="photoStage">
+            <img id="preview" src="assets/onsite.jpg" alt="蓝色转角门头现场照片">
+            <span class="photo-label" id="photoLabel">原始现场</span>
+            <button class="change-photo" id="changePhoto"><svg><use href="#i-photo"/></svg>换一张照片</button>
+            <div class="processing" id="processing" hidden><div class="processing-card"><div class="loader-mark"><svg><use href="#i-spark"/></svg></div><h2 id="progressTitle">正在准备预览</h2><p id="progressText">整理照片与设计需求</p><div class="progress-track"><span id="progressBar"></span></div><button id="cancelGeneration">取消</button></div></div>
+          </div>
+          <div class="photo-footer"><span><i class="live-dot"></i><span id="previewHint">已载入现场案例，可以直接体验</span></span><button id="zoomPhoto">放大查看 ↗</button></div>
+        </section>
+        <section class="brief-panel" aria-label="设计需求">
+          <div class="brief-heading"><span class="section-kicker">你的想法</span><h2>想在这里做什么？</h2><p>像跟设计师说话一样，描述就好。</p></div>
+          <label class="input-label" for="brief">设计需求</label>
+          <div class="textarea-wrap"><textarea id="brief" maxlength="1200" placeholder="例如：门头写春日花店，奶油色底，墨绿色发光字。">左侧短面写“湖北四联”，正面写“海燕冻品供应链”，做白色发光字。</textarea><div class="input-bottom"><span id="textCount">0 / 1200</span><span>位置、文字、颜色，想到什么说什么</span></div></div>
+          <button id="voiceButton" class="voice-button"><svg><use href="#i-mic"/></svg><span id="voiceLabel">点击说出需求</span><span class="wave"><i></i><i></i><i></i><i></i><i></i></span></button>
+          <p class="voice-status" id="voiceStatus" role="status">也可以使用手机键盘自带的语音输入</p>
+          <div class="attachment-row"><button id="attachButton"><svg><use href="#i-plus"/></svg>添加 Logo / 参考图</button><span>按需添加</span></div>
+          <div id="attachments" class="attachments"></div>
+          <div class="brief-divider"></div>
+          <div class="intent"><div class="intent-icon"><svg><use href="#i-check"/></svg></div><div><strong id="intentTitle">白色发光字 · 转角门头</strong><p id="intentDescription">文字位置与现场透视自动安排</p></div></div>
+          <button id="generateButton" class="generate-button"><svg><use href="#i-spark"/></svg><span id="generateLabel">生成效果图</span><svg class="arrow"><use href="#i-arrow"/></svg></button>
+          <p class="mode-note" id="modeNote">案例演示 · 自传照片提供本地排版预览</p>
+          <div id="resultActions" hidden><div class="quick-edits"><button data-edit="字大一点">字大一点</button><button data-edit="换成金色">换成金色</button><button data-edit="取消发光">取消发光</button></div><button id="saveButton" class="save-button"><svg><use href="#i-download"/></svg>保存效果图</button><button id="versionButton" class="version-button">查看本次方案</button></div>
+        </section>
+      </div>
+      <section class="bottom-strip"><div><span class="small-spark">✧</span><span>好想法，现场就看得见。</span></div><button id="demoButton">体验内置门头案例 <svg><use href="#i-arrow"/></svg></button></section>
+      <section id="historyPanel" class="history-panel" hidden><div class="history-heading"><h2>本次方案</h2><span>刷新页面后清空</span></div><div id="historyList" class="history-list"></div></section>
+      <footer>见效 · 广告现场提案助手 <span>效果仅供外观沟通，尺寸以现场测量为准</span></footer>
+    </div>
+  </main>
+  <input id="photoInput" type="file" accept="image/*" hidden>
+  <input id="attachmentInput" type="file" accept="image/*" multiple hidden>
+  <div id="toast" role="status" class="toast" hidden></div>
+  <dialog id="imageDialog"><button id="closeDialog" class="dialog-close" aria-label="关闭大图"><svg><use href="#i-close"/></svg></button><img id="fullImage" alt="效果图大图"></dialog>
+  <script src="app.js" defer></script>
+</body>
+</html>
