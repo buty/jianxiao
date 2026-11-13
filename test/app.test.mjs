@@ -495,3 +495,67 @@ test('submission reads current configuration even if a sales page last saw a mis
   assert.equal(calls, 1);
   assert.equal((await f.request('/api/me', { cookie: sales })).data.user.usedToday, 1);
 });
+
+test('admin usage overview and records expose sales activity only through admin routes', async (t) => {
+  const f = await fixture(t, { dependencies: { provider: { edit: async () => ({ bytes: png, mime: 'image/png' }) } } });
+  const admin = await f.login();
+  const created = await f.request('/api/admin/users', { cookie: admin, method: 'POST', body: { username: 'sales1', password, name: '销售一' } });
+  const sales = await f.login('sales1');
+  const uploaded = await f.request('/api/workspace', { cookie: sales, method: 'PUT', body: { source, references: [source], name: '现场图片' } });
+  const submitted = await f.request('/api/jobs', { cookie: sales, method: 'POST', body: payload({ source: uploaded.data.workspace.source, references: uploaded.data.workspace.references }) });
+  const job = await finish(f, sales, submitted.data.job.id);
+  const revision = await f.request('/api/jobs', { cookie: sales, method: 'POST', body: payload({ parentId: job.id, source: job.image, request: '字大一点' }) });
+  await finish(f, sales, revision.data.job.id);
+  for (const path of ['/api/admin/usage', '/api/admin/jobs', '/api/admin/uploads', `/api/admin/jobs/${job.id}`, job.image.replace('/api/media/', '/api/admin/media/')]) assert.equal((await f.request(path, { cookie: sales })).status, 403);
+  assert.equal((await f.request(job.image, { cookie: admin })).status, 404, 'ordinary media route retains ownership isolation');
+  const usage = await f.request('/api/admin/usage', { cookie: admin });
+  assert.equal(usage.status, 200);
+  const person = usage.data.users.find(user => user.id === created.data.user.id);
+  assert.equal(person.todayUsed, 2); assert.equal(person.submitted, 2); assert.equal(person.succeeded, 2); assert.equal(person.uploaded, 2);
+  assert.equal(usage.data.summary.successRate, 100);
+  const list = await f.request('/api/admin/jobs?limit=1&page=1', { cookie: admin });
+  assert.equal(list.data.total, 2); assert.equal(list.data.jobs.length, 1);
+  const detail = await f.request(`/api/admin/jobs/${revision.data.job.id}`, { cookie: admin });
+  assert.equal(detail.data.chain.length, 2);
+  assert.equal(detail.data.job.userName, '销售一');
+  assert.ok(detail.data.job.image.startsWith('/api/admin/media/'));
+  assert.deepEqual((await f.request(detail.data.job.image, { cookie: admin })).data, png);
+  assert.equal(JSON.stringify(detail.data).includes('provider_config'), false);
+  const events = await f.request('/api/admin/uploads', { cookie: admin });
+  assert.equal(events.data.total, 2);
+  assert.deepEqual(new Set(events.data.uploads.map(event => event.kind)), new Set(['base', 'material']));
+  assert.equal((await f.request('/api/admin/jobs?from=2026-02-30', { cookie: admin })).status, 400);
+  assert.equal((await f.request('/api/admin/jobs?state=bad', { cookie: admin })).status, 400);
+  assert.equal((await f.request('/api/admin/jobs?limit=999', { cookie: admin })).status, 400);
+  assert.equal((await f.request('/api/admin/jobs?userId=missing', { cookie: admin })).data.total, 0);
+  assert.equal((await f.request('/api/admin/jobs?from=2000-01-01&to=2000-01-02', { cookie: admin })).data.total, 0);
+});
+
+test('admin reports preserve old jobs across migration and count success, failure and quota separately', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'jianxiao-reports-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const f = await fixture(t, { directory, dependencies: { provider: { edit: async ({ instructions }) => {
+    if (instructions.at(-1).includes('失败')) throw new ProviderError('测试失败');
+    return { bytes: png, mime: 'image/png' };
+  } } } });
+  const admin = await f.login();
+  await f.request('/api/admin/users', { cookie: admin, method: 'POST', body: { username: 'sales1', password } });
+  const sales = await f.login('sales1');
+  for (const request of ['成功方案', '失败方案']) {
+    const submitted = await f.request('/api/jobs', { cookie: sales, method: 'POST', body: payload({ request }) });
+    await finish(f, sales, submitted.data.job.id);
+  }
+  const overview = (await f.request('/api/admin/usage', { cookie: admin })).data;
+  assert.equal(overview.summary.submitted, 2); assert.equal(overview.summary.failed, 1);
+  assert.equal(overview.summary.succeeded, 1); assert.equal(overview.summary.consumed, 2);
+  assert.equal(overview.summary.successRate, 50);
+  assert.equal((await f.request('/api/admin/jobs?state=failed', { cookie: admin })).data.total, 1);
+  await f.stop();
+  const db = new DatabaseSync(join(directory, 'jianxiao.sqlite'));
+  db.exec('DROP TABLE upload_events; DROP TABLE reporting_meta');db.close();
+  const migrated = await fixture(t, { directory });
+  assert.equal((await migrated.request('/api/admin/jobs', { cookie: admin })).data.total, 2);
+  assert.equal((await migrated.request('/api/admin/uploads', { cookie: admin })).data.total, 0);
+  assert.equal((await migrated.request('/api/history', { cookie: sales })).data.jobs.length, 2);
+  assert.equal((await migrated.request('/api/admin/usage', { cookie: admin })).data.summary.consumed, 2);
+});

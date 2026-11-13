@@ -82,7 +82,7 @@
   <dialog id="accountDialog" class="account-dialog"><div class="account-dialog-head"><h2>我的账号</h2><button id="closeAccount" type="button" aria-label="关闭账号设置">×</button></div>
     <p id="accountSummary"></p><button id="logoutButton" class="save-button">退出登录</button>
     <details><summary>修改密码</summary><form id="passwordForm" class="settings-form"><label>原密码<input name="oldPassword" type="password" autocomplete="current-password" required maxlength="128"></label><label>新密码<input name="newPassword" type="password" autocomplete="new-password" required minlength="12" maxlength="128" placeholder="至少 12 位"></label><button class="save-button" type="submit">修改并重新登录</button></form></details>
-    <section id="adminPanel" hidden><h3>模型与供应商</h3><p class="settings-help">选择图像供应商，填写密钥和模型。保存后立即用于新请求，进行中的图像任务沿用提交时的配置。</p>
+    <section id="adminPanel" hidden><button id="adminUsageButton" type="button" class="share-button admin-usage-entry">销售使用管理 ↗</button><h3>模型与供应商</h3><p class="settings-help">选择图像供应商，填写密钥和模型。保存后立即用于新请求，进行中的图像任务沿用提交时的配置。</p>
       <form id="modelSettingsForm" class="settings-form">
         <label>图像编辑供应商<select name="imageProvider"><option value="openai">OpenAI / 兼容接口</option><option value="openrouter">OpenRouter</option><option value="zcode">智谱 BigModel（ZCode）</option></select></label>
         <p id="imageCapabilityNotice" class="capability-notice" role="status"></p>
@@ -93,6 +93,13 @@
       <h3>销售账号</h3><div id="userList"></div><details><summary>添加销售账号</summary><form id="createUserForm" class="settings-form"><label>姓名<input name="name" required maxlength="30"></label><label>账号<input name="username" required minlength="3" maxlength="32" autocomplete="off" placeholder="字母、数字、下划线"></label><label>初始密码<input name="password" type="password" required minlength="12" maxlength="128" autocomplete="new-password"></label><label>每日生成次数<input name="dailyLimit" type="number" min="0" max="1000" value="20" required></label><button type="submit" class="save-button">创建账号</button></form></details></section>
     <p id="accountError" class="form-error" role="status"></p>
   </dialog>
-  <script src="app.js" defer></script>
+  <dialog id="usageDialog" class="usage-dialog" aria-labelledby="usageTitle"><div class="usage-head"><div><span class="eyebrow">管理员工作台</span><h2 id="usageTitle">销售使用管理</h2></div><button id="closeUsage" type="button" aria-label="关闭销售管理">×</button></div>
+    <form id="usageFilters" class="usage-filters"><label>销售<select id="usageUser" name="userId"><option value="">全部销售</option></select></label><label>开始日期<input type="date" name="from"></label><label>结束日期<input type="date" name="to"></label><label>方案状态<select id="usageState" name="state" disabled><option value="">全部状态</option><option value="succeeded">已完成</option><option value="failed">失败</option><option value="queued">排队中</option><option value="running">生成中</option><option value="cancelled">已取消</option></select></label><button type="submit" class="share-button">查询 / 刷新</button></form>
+    <p class="usage-explain">以下汇总按所选日期统计，未选日期则统计全部。成功率 = 成功 ÷（成功 + 失败）；生成中任务预占额度，开始生成后失败或取消也计入消耗。平均耗时仅统计成功生成，不含排队。费用暂未统计。</p>
+    <div id="usageSummary" class="usage-summary"></div><nav class="usage-tabs" aria-label="销售管理视图"><button data-usage-view="users" class="selected" aria-pressed="true">人员概览</button><button data-usage-view="jobs" aria-pressed="false">方案记录</button><button data-usage-view="uploads" aria-pressed="false">上传轨迹</button></nav><p id="uploadTrackingNote" class="usage-explain"></p><p id="usageError" class="form-error" role="alert"></p><div id="usageRecords" class="usage-records"></div><div id="usagePager" class="usage-pager" hidden><button id="usagePrev" type="button">上一页</button><span id="usagePage"></span><button id="usageNext" type="button">下一页</button></div>
+  </dialog>
+  <dialog id="usageDetail" class="usage-dialog" aria-labelledby="usageDetailTitle"><div class="usage-head"><h2 id="usageDetailTitle">方案与修改过程</h2><button id="closeUsageDetail" type="button" aria-label="关闭方案详情">×</button></div><div id="usageDetailBody"></div></dialog>
+  <dialog id="adminPreview" class="image-viewer admin-preview" aria-labelledby="adminPreviewTitle"><div class="viewer-toolbar"><span id="adminPreviewTitle">图片预览</span><button id="closeAdminPreview" type="button">关闭</button></div><img id="adminPreviewImage" alt="销售方案图片"></dialog>
+  <script src="app.js" defer></script><script src="admin.js" defer></script>
 </body>
 </html>

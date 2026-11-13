@@ -1,3 +1,4 @@
+import { createAdminUsage } from './admin-usage.mjs';
 import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, randomUUID, createHash, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
@@ -130,10 +131,17 @@ export async function createApplication(config, dependencies = {}) {
       parent_id TEXT REFERENCES jobs(id), reference_ids TEXT NOT NULL,
       name TEXT NOT NULL, updated_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS upload_events (
+      id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), asset_id TEXT NOT NULL REFERENCES assets(id),
+      kind TEXT NOT NULL, name TEXT NOT NULL, created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS upload_events_owner_created ON upload_events(user_id,created_at DESC);
+    CREATE TABLE IF NOT EXISTS reporting_meta (name TEXT PRIMARY KEY,value INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS jobs_owner_created ON jobs(user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS jobs_queue ON jobs(state, created_at);
     CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires);
   `);
+  db.prepare("INSERT OR IGNORE INTO reporting_meta VALUES ('upload_tracking_since',?)").run(Date.now());
   // Upstream calls cannot be safely replayed after a process restart.
   db.prepare("UPDATE jobs SET state='failed', error=?, finished_at=? WHERE state IN ('queued','running')").run('服务已重启，本次任务中断。请确认历史结果后重新提交。', Date.now());
   if (!db.prepare('SELECT id FROM users LIMIT 1').get()) {
@@ -191,6 +199,13 @@ export async function createApplication(config, dependencies = {}) {
     return id;
   }
 
+  function saveUpload(userId, image, kind, name = '') {
+    if (image.id) return image.id;
+    const id = saveAsset(userId, image);
+    db.prepare('INSERT INTO upload_events VALUES(?,?,?,?,?,?)').run(randomUUID(), userId, id, kind, String(name).slice(0, 120), Date.now());
+    return id;
+  }
+
   function ownedImage(userId, value) {
     if (typeof value === 'string' && value.startsWith('/api/media/')) {
       const id = value.slice('/api/media/'.length);
@@ -223,8 +238,8 @@ export async function createApplication(config, dependencies = {}) {
     if (parent && (parent.state !== 'succeeded' || parent.output_id !== image.id)) throw new HTTPError(400, '当前底图与所选方案不一致，请重新选择图片。');
     db.exec('BEGIN IMMEDIATE');
     try {
-      const sourceId = image.id || saveAsset(user.id, image);
-      const ids = references.map((item) => item.id || saveAsset(user.id, item));
+      const sourceId = saveUpload(user.id, image, 'base', body.name || '当前底图');
+      const ids = references.map((item) => saveUpload(user.id, item, 'material', '附加素材'));
       setWorkspace(user.id, sourceId, parent?.id || null, ids, String(body.name || '当前底图').slice(0, 120));
       db.exec('COMMIT');
       return workspaceFor(user.id);
@@ -317,8 +332,8 @@ export async function createApplication(config, dependencies = {}) {
     if (db.prepare("SELECT id FROM jobs WHERE user_id=? AND state IN ('queued','running')").get(user.id)) throw new HTTPError(409, '你已有一个生成任务，请等待完成或取消后重试。');
     db.exec('BEGIN IMMEDIATE');
     try {
-      const originalId = parent ? parent.output_id : originalImage.id || saveAsset(user.id, originalImage);
-      const referenceIds = referenceImages.map((image) => image.id || saveAsset(user.id, image));
+      const originalId = parent ? parent.output_id : saveUpload(user.id, originalImage, 'base', '生成底图');
+      const referenceIds = referenceImages.map((image) => saveUpload(user.id, image, 'material', '附加素材'));
       const id = randomUUID();
       db.prepare('INSERT INTO jobs (id,user_id,request_key,state,prompt,original_id,parent_id,reference_ids,created_at,quota_day,provider_config,image_provider,image_model) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
         .run(id, user.id, body.requestKey, 'queued', body.request.trim(), originalId, parent?.id || null, JSON.stringify(referenceIds), Date.now(), dayKey(), modelSettings.seal(providerConfig), providerConfig.kind, providerConfig.model);
@@ -328,6 +343,8 @@ export async function createApplication(config, dependencies = {}) {
       return ownedJob(user.id, id);
     } catch (error) { db.exec('ROLLBACK'); throw error; }
   }
+
+  const adminUsage = createAdminUsage({ db, json, publicJob, HTTPError, dayKey });
 
   async function api(req, res, path) {
     if (req.method === 'GET' && path === '/api/health') return json(res, 200, { ok: true });
@@ -392,6 +409,7 @@ export async function createApplication(config, dependencies = {}) {
     }
     if (path.startsWith('/api/admin/')) {
       if (user.role !== 'admin') throw new HTTPError(403, '需要管理员权限。');
+      if (adminUsage(req, res, path)) return;
       if (req.method === 'GET' && path === '/api/admin/config') return json(res, 200, modelSettings.publicSettings());
       if (req.method === 'PUT' && path === '/api/admin/config') return json(res, 200, modelSettings.save(await readJSON(req)));
       if (req.method === 'GET' && path === '/api/admin/users') return json(res, 200, { users: db.prepare('SELECT * FROM users ORDER BY username').all().map(publicUser) });
@@ -436,7 +454,7 @@ export async function createApplication(config, dependencies = {}) {
       const path = new URL(req.url, config.publicURL).pathname;
       if (path.startsWith('/api/')) return await api(req, res, path);
       const file = path === '/' ? 'index.html' : path.slice(1);
-      const allowed = ['index.html', 'style.css', 'app.js', 'assets/onsite.jpg', 'assets/result.png'];
+      const allowed = ['index.html', 'style.css', 'app.js', 'admin.js', 'assets/onsite.jpg', 'assets/result.png'];
       if (!['GET', 'HEAD'].includes(req.method) || !allowed.includes(file)) throw new HTTPError(404, '页面不存在。');
       const bytes = await readFile(resolve(root, 'dist', file));
       const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.jpg': 'image/jpeg', '.png': 'image/png' };

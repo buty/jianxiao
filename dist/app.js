@@ -69,6 +69,9 @@ function showLogin(message = '') {
   $('loginError').textContent = message;
   $('accountButton').disabled = true;
   $('accountButton').textContent = '请登录';
+  $('usageDialog').close(); $('usageDetail').close(); $('adminPreview').close();
+  $('usageSummary').replaceChildren(); $('usageUser').replaceChildren();
+  $('usageRecords').replaceChildren(); $('usageDetailBody').replaceChildren(); $('adminPreviewImage').removeAttribute('src');
   $('accountDialog').close();
   $('imageDialog').close();
   $('shareDialog').close();
