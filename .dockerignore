@@ -1,0 +1,8 @@
+.git
+.openai
+.env
+.env.*
+data
+node_modules
+test
+*.tar.gz

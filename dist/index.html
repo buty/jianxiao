@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#182720">
-  <meta name="description" content="拍下现场，说出想法。为广告销售制作的现场效果图原型。">
+  <meta name="description" content="拍下现场，说出想法。广告销售现场效果图助手。">
   <title>见效 · 现场广告效果图</title>
   <link rel="stylesheet" href="style.css">
 </head>
@@ -15,6 +15,7 @@
     <symbol id="i-photo" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="m3 16 5-5 6 6 3-3 4 4"/><circle cx="16" cy="8" r="1.5"/></symbol>
     <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></symbol>
     <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M5 13v7h14v-7"/></symbol>
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
     <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
@@ -25,48 +26,73 @@
     <button class="new-project" id="newProject"><svg><use href="#i-plus"/></svg> 新建效果图</button>
     <div class="side-caption">工作空间</div>
     <button class="nav-item active" id="workNav"><svg><use href="#i-spark"/></svg>现场设计<span class="nav-dot"></span></button>
-    <button class="nav-item" id="historyNav"><svg><use href="#i-clock"/></svg>本次方案<span id="historyCount" class="nav-count">0</span></button>
+    <button class="nav-item" id="historyNav"><svg><use href="#i-clock"/></svg>历史方案<span id="historyCount" class="nav-count">0</span></button>
     <div class="side-bottom"><div class="avatar">设</div><div>销售工作台<small>现场沟通，随拍随看</small></div></div>
   </aside>
   <main>
-    <header class="topbar"><div class="breadcrumb">工作空间 <span>/</span> <b>现场设计</b></div><span class="prototype-tag"><i></i> 交互原型</span></header>
+    <header class="topbar"><div class="breadcrumb">工作空间 <span>/</span> <b>现场设计</b></div><button id="accountButton" class="account-button" disabled>连接中…</button></header>
     <div class="workspace">
       <div class="heading"><div><div class="eyebrow">让客户，当场看见想法</div><h1>拍下现场，说出设计。</h1><p>门头、发光字、灯箱、玻璃贴、背景墙，一句话出效果。</p></div><div class="heading-note"><svg><use href="#i-spark"/></svg><span>从想法到眼前</span></div></div>
       <div class="studio">
         <section class="photo-panel" aria-label="现场照片与效果图">
-          <div class="panel-toolbar"><div class="file-title"><svg><use href="#i-photo"/></svg><span id="photoTitle">冻品供应链 · 现场照片</span></div><div class="view-tabs" role="group" aria-label="图片视图"><button id="originalTab" class="selected">现场照片</button><button id="resultTab" disabled>效果图</button></div></div>
-          <div class="photo-stage" id="photoStage">
-            <img id="preview" src="assets/onsite.jpg" alt="蓝色转角门头现场照片">
+          <div class="panel-toolbar"><div class="file-title"><svg><use href="#i-photo"/></svg><span id="photoTitle">上传需要修改的图片</span></div><div class="view-tabs" role="group" aria-label="图片视图"><button id="originalTab" class="selected">本次底图</button><button id="resultTab" disabled>效果图</button></div></div>
+          <div class="photo-stage" id="photoStage" tabindex="-1" aria-label="图片展示区域">
+            <img id="preview" alt="当前编辑底图" role="button" tabindex="0" aria-label="放大查看当前图片" hidden>
+            <div id="emptyPhoto" class="empty-photo"><div class="empty-art" aria-hidden="true"><div class="empty-art-back"></div><div class="empty-art-front"><svg><use href="#i-photo"/></svg><span class="empty-art-spark">✧</span></div></div><span class="empty-eyebrow">从一张现场照片开始</span><strong>让想法，在这里变成效果图</strong><p>上传门头、墙面或已有设计图<br>告诉我怎么改，剩下的交给 AI</p><button id="emptyUpload" type="button"><svg aria-hidden="true"><use href="#i-plus"/></svg>上传第一张图片</button><small>支持 JPG、PNG 等图片 · 自动保存到你的账号</small></div>
+            <button id="stageShare" type="button" class="stage-share" hidden><svg aria-hidden="true"><use href="#i-share"/></svg>分享效果图</button>
             <span class="photo-label" id="photoLabel">原始现场</span>
-            <button class="change-photo" id="changePhoto"><svg><use href="#i-photo"/></svg>换一张照片</button>
-            <div class="processing" id="processing" hidden><div class="processing-card"><div class="loader-mark"><svg><use href="#i-spark"/></svg></div><h2 id="progressTitle">正在准备预览</h2><p id="progressText">整理照片与设计需求</p><div class="progress-track"><span id="progressBar"></span></div><button id="cancelGeneration">取消</button></div></div>
+            <button class="change-photo" id="changePhoto" hidden><svg><use href="#i-photo"/></svg>上传 / 更换底图</button>
+            <div class="processing" id="processing" hidden><div class="processing-card"><div class="loader-mark"><strong id="progressCountdown">20</strong></div><span id="progressCountdownLabel" class="countdown-label">预计剩余秒</span><h2 id="progressTitle" tabindex="-1">正在提交</h2><p id="progressText">正在上传照片与需求。预计20秒内出效果图。</p><div class="progress-track"><span id="progressBar"></span></div><button id="cancelGeneration" disabled>取消任务</button></div></div>
           </div>
-          <div class="photo-footer"><span><i class="live-dot"></i><span id="previewHint">已载入现场案例，可以直接体验</span></span><button id="zoomPhoto">放大查看 ↗</button></div>
+          <div class="photo-footer"><span><i class="live-dot"></i><span id="previewHint">上传后会记住你的最新图片</span></span><div class="photo-footer-actions"><button id="quickShare" type="button" hidden><svg aria-hidden="true"><use href="#i-share"/></svg>分享</button><button id="zoomPhoto">放大查看 ↗</button></div></div>
         </section>
         <section class="brief-panel" aria-label="设计需求">
           <div class="brief-heading"><span class="section-kicker">你的想法</span><h2>想在这里做什么？</h2><p>像跟设计师说话一样，描述就好。</p></div>
           <label class="input-label" for="brief">设计需求</label>
-          <div class="textarea-wrap"><textarea id="brief" maxlength="1200" placeholder="例如：门头写春日花店，奶油色底，墨绿色发光字。">左侧短面写“湖北四联”，正面写“海燕冻品供应链”，做白色发光字。</textarea><div class="input-bottom"><span id="textCount">0 / 1200</span><span>位置、文字、颜色，想到什么说什么</span></div></div>
-          <button id="voiceButton" class="voice-button"><svg><use href="#i-mic"/></svg><span id="voiceLabel">点击说出需求</span><span class="wave"><i></i><i></i><i></i><i></i><i></i></span></button>
-          <p class="voice-status" id="voiceStatus" role="status">也可以使用手机键盘自带的语音输入</p>
-          <div class="attachment-row"><button id="attachButton"><svg><use href="#i-plus"/></svg>添加 Logo / 参考图</button><span>按需添加</span></div>
+          <div class="textarea-wrap"><textarea id="brief" maxlength="1200" placeholder="例如：门头写春日花店，奶油色底，墨绿色发光字。"></textarea><div class="input-bottom"><span id="textCount">0 / 1200</span><span>位置、文字、颜色，想到什么说什么</span></div></div>
+          <button id="voiceButton" type="button" class="voice-button" aria-controls="brief" aria-describedby="voiceHint"><svg aria-hidden="true"><use href="#i-mic"/></svg><span>点击说出需求</span></button>
+          <p id="voiceHint" class="input-hint">点击后，在手机输入法中点麦克风说话</p>
+          <div class="attachment-row"><button id="attachButton"><svg><use href="#i-plus"/></svg>添加二维码 / Logo</button><span>最多 3 张</span></div>
+          <p class="material-hint">素材单独上传，主底图不会改变。例如：“把素材1的二维码放在门头右侧”。文字未提及时不添加。</p>
           <div id="attachments" class="attachments"></div>
           <div class="brief-divider"></div>
           <div class="intent"><div class="intent-icon"><svg><use href="#i-check"/></svg></div><div><strong id="intentTitle">白色发光字 · 转角门头</strong><p id="intentDescription">文字位置与现场透视自动安排</p></div></div>
           <button id="generateButton" class="generate-button"><svg><use href="#i-spark"/></svg><span id="generateLabel">生成效果图</span><svg class="arrow"><use href="#i-arrow"/></svg></button>
-          <p class="mode-note" id="modeNote">案例演示 · 自传照片提供本地排版预览</p>
-          <div id="resultActions" hidden><div class="quick-edits"><button data-edit="字大一点">字大一点</button><button data-edit="换成金色">换成金色</button><button data-edit="取消发光">取消发光</button></div><button id="saveButton" class="save-button"><svg><use href="#i-download"/></svg>保存效果图</button><button id="versionButton" class="version-button">查看本次方案</button></div>
+          <p class="mode-note" id="modeNote">登录后可生成，效果图自动保存到你的账号</p>
+          <div id="resultActions" hidden><div class="quick-edits"><button data-edit="字大一点">字大一点</button><button data-edit="换成金色">换成金色</button><button data-edit="取消发光">取消发光</button></div><div class="result-buttons"><button id="shareButton" class="share-button"><svg><use href="#i-share"/></svg>分享效果图</button><button id="saveButton" class="save-button"><svg><use href="#i-download"/></svg>保存图片</button></div><p class="share-note">点击图片可放大 · 支持系统分享或保存后发送</p></div>
+          <button id="versionButton" class="version-button">查看历史方案</button>
         </section>
       </div>
-      <section class="bottom-strip"><div><span class="small-spark">✧</span><span>好想法，现场就看得见。</span></div><button id="demoButton">体验内置门头案例 <svg><use href="#i-arrow"/></svg></button></section>
-      <section id="historyPanel" class="history-panel" hidden><div class="history-heading"><h2>本次方案</h2><span>刷新页面后清空</span></div><div id="historyList" class="history-list"></div></section>
+      <section class="bottom-strip"><div><span class="small-spark">✧</span><span>好想法，现场就看得见。</span></div><button id="demoButton">载入门头示例照片 <svg><use href="#i-arrow"/></svg></button></section>
+      <section id="historyPanel" class="history-panel" hidden><div class="history-heading"><h2>历史方案</h2><span id="historyHint">按账号保存，最近 100 次任务</span></div><div id="historyList" class="history-list"></div></section>
       <footer>见效 · 广告现场提案助手 <span>效果仅供外观沟通，尺寸以现场测量为准</span></footer>
     </div>
   </main>
   <input id="photoInput" type="file" accept="image/*" hidden>
   <input id="attachmentInput" type="file" accept="image/*" multiple hidden>
   <div id="toast" role="status" class="toast" hidden></div>
-  <dialog id="imageDialog"><button id="closeDialog" class="dialog-close" aria-label="关闭大图"><svg><use href="#i-close"/></svg></button><img id="fullImage" alt="效果图大图"></dialog>
+  <dialog id="imageDialog" class="image-viewer" aria-label="放大查看图片"><div class="viewer-toolbar"><span>图片预览</span><div><button id="zoomToggle" type="button" aria-pressed="false">放大 2×</button><button id="viewerShare" type="button"><svg><use href="#i-share"/></svg>分享</button><button id="closeDialog" type="button" aria-label="关闭大图"><svg><use href="#i-close"/></svg></button></div></div><div id="imageViewport" class="image-viewport"><img id="fullImage" alt="效果图大图"></div><p>可放大查看细节，手机支持双指缩放或长按保存图片</p></dialog>
+  <dialog id="shareDialog" class="share-dialog" aria-labelledby="shareTitle"><div class="share-dialog-head"><h2 id="shareTitle">分享效果图</h2><button id="closeShare" type="button" aria-label="关闭分享">×</button></div><p id="shareInstructions">长按下方图片保存到相册，再到微信、QQ 选择图片发送给客户。</p><img id="shareImage" alt="长按保存后发送给客户的效果图"><button id="shareDownload" type="button" class="share-button"><svg><use href="#i-download"/></svg>保存图片后发送</button><small>当前浏览器暂不支持直接分享图片，可保存后发送。</small></dialog>
+  <section id="loginScreen" class="login-screen" aria-label="账号登录">
+    <div class="login-card"><div class="login-brand">✧ 见效</div><h1>让想法，在现场发生。</h1><p>登录你的销售账号，开始制作效果图。</p>
+      <form id="loginForm"><label>账号<input id="loginUsername" name="username" autocomplete="username" required maxlength="32" placeholder="输入管理员分配的账号"></label><label>密码<input id="loginPassword" name="password" type="password" autocomplete="current-password" required maxlength="128" placeholder="输入密码"></label><p id="loginError" class="form-error" role="alert"></p><button id="loginSubmit" class="generate-button" type="submit">登录工作台</button></form>
+      <small>账号由公司管理员创建</small>
+    </div>
+  </section>
+  <dialog id="accountDialog" class="account-dialog"><div class="account-dialog-head"><h2>我的账号</h2><button id="closeAccount" type="button" aria-label="关闭账号设置">×</button></div>
+    <p id="accountSummary"></p><button id="logoutButton" class="save-button">退出登录</button>
+    <details><summary>修改密码</summary><form id="passwordForm" class="settings-form"><label>原密码<input name="oldPassword" type="password" autocomplete="current-password" required maxlength="128"></label><label>新密码<input name="newPassword" type="password" autocomplete="new-password" required minlength="12" maxlength="128" placeholder="至少 12 位"></label><button class="save-button" type="submit">修改并重新登录</button></form></details>
+    <section id="adminPanel" hidden><h3>模型与供应商</h3><p class="settings-help">选择图像供应商，填写密钥和模型。保存后立即用于新请求，进行中的图像任务沿用提交时的配置。</p>
+      <form id="modelSettingsForm" class="settings-form">
+        <label>图像编辑供应商<select name="imageProvider"><option value="openai">OpenAI / 兼容接口</option><option value="openrouter">OpenRouter</option><option value="zcode">智谱 BigModel（ZCode）</option></select></label>
+        <p id="imageCapabilityNotice" class="capability-notice" role="status"></p>
+        <div id="providerFields"></div>
+        <p id="modelSettingsError" class="form-error" role="alert"></p>
+        <button id="saveModelSettings" class="save-button" type="submit">保存模型配置</button>
+      </form>
+      <h3>销售账号</h3><div id="userList"></div><details><summary>添加销售账号</summary><form id="createUserForm" class="settings-form"><label>姓名<input name="name" required maxlength="30"></label><label>账号<input name="username" required minlength="3" maxlength="32" autocomplete="off" placeholder="字母、数字、下划线"></label><label>初始密码<input name="password" type="password" required minlength="12" maxlength="128" autocomplete="new-password"></label><label>每日生成次数<input name="dailyLimit" type="number" min="0" max="1000" value="20" required></label><button type="submit" class="save-button">创建账号</button></form></details></section>
+    <p id="accountError" class="form-error" role="status"></p>
+  </dialog>
   <script src="app.js" defer></script>
 </body>
 </html>

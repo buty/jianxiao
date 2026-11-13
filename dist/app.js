@@ -1,415 +1,692 @@
 const $ = (id) => document.getElementById(id);
-const DEMO_REQUEST = '左侧短面写“湖北四联”，正面写“海燕冻品供应链”，做白色发光字。';
 const DEMO_PHOTO = 'assets/onsite.jpg';
-const state = { source: DEMO_PHOTO, isDemo: true, versions: [], current: null, busy: false, run: 0, attachments: [], recognition: null, listening: false };
+const DEMO_REQUEST = '左侧短面写“湖北四联”，正面写“海燕冻品供应链”，做白色发光字。';
+const state = { user: null, ai: {}, source: null, references: [], jobs: [], current: null, busy: false, uploading: false, jobId: null, run: 0, pending: null };
 let toastTimer;
-
-function toast(message) {
-  $('toast').textContent = message;
+let progressTimer;
+let progressStartedAt = 0;
+let progressState = 'submitting';
+let shareAsset = { url: null, file: null, pending: null };
+function toast(text) {
+  $('toast').textContent = text;
   $('toast').hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { $('toast').hidden = true; }, 4500);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, 5000);
 }
-
 function updateBrief() {
   const text = $('brief').value.trim();
-  $('textCount').textContent = `${$('brief').value.length} / 1200`;
-  let scene = '现场广告';
-  if (/门头|短面|正面/.test(text)) scene = '门头';
-  if (/背景墙/.test(text)) scene = '背景墙';
-  if (/玻璃/.test(text)) scene = '玻璃贴';
-  if (/灯箱/.test(text)) scene = '灯箱';
-  const material = /发光/.test(text) ? '发光字' : '文字排版';
-  const color = /金色/.test(text) ? '金色' : /红色/.test(text) ? '红色' : /绿色/.test(text) ? '绿色' : /白色/.test(text) ? '白色' : '';
-  $('intentTitle').textContent = text ? `${color}${material} · ${scene}` : '等待你的想法';
-  $('intentDescription').textContent = state.isDemo ? '文字位置与现场透视自动安排' : '自传照片使用固定位置的本地排版预览';
-  $('generateButton').disabled = state.busy || !text;
+  $('textCount').textContent = `${text.length} / 1200`;
+  $('intentTitle').textContent = state.current ? '基于选定方案继续修改' : '根据现场照片安排设计';
+  $('intentDescription').textContent = '自动安排位置、布局、透视与材质';
+  syncResultActions();
+  $('generateButton').disabled = state.busy || state.uploading || !state.source || !text || !state.user;
 }
-
+function syncResultActions() {
+  const visible = !!state.current?.image && state.source === state.current.image && !state.busy && !state.uploading;
+  $('stageShare').hidden = !visible;
+  $('quickShare').hidden = !visible;
+  $('resultActions').hidden = !visible;
+}
+function updateCountdown() {
+  if (!state.busy) return;
+  if (progressState === 'queued') {
+    $('progressCountdown').textContent = '…';
+    $('progressCountdownLabel').textContent = '排队中，开始生成后计时';
+    return;
+  }
+  const elapsed = Math.max(0, Math.floor((Date.now() - progressStartedAt) / 1000));
+  const remaining = Math.max(0, 20 - elapsed);
+  $('progressCountdown').textContent = String(remaining || elapsed);
+  $('progressCountdownLabel').textContent = remaining ? '预计剩余秒' : '已用秒数 · 仍在生成，请稍候';
+}
+function focusPhotoStage() {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  $(state.busy ? 'progressTitle' : 'photoStage').focus({ preventScroll: true });
+  requestAnimationFrame(() => $('photoStage').scrollIntoView({
+    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'center',
+  }));
+}
+function setBusy(busy) {
+  const wasBusy = state.busy;
+  state.busy = busy;
+  if (busy && !wasBusy) {
+    progressStartedAt = Date.now(); progressState = 'submitting';
+    clearInterval(progressTimer);
+    progressTimer = setInterval(updateCountdown, 1000);
+    updateCountdown();
+  } else if (!busy) { clearInterval(progressTimer); progressTimer = null; }
+  $('processing').hidden = !busy;
+  for (const id of ['brief', 'changePhoto', 'newProject', 'demoButton', 'attachButton', 'voiceButton', 'emptyUpload']) $(id).disabled = busy || state.uploading;
+  $('generateLabel').textContent = busy ? '正在生成…' : state.current ? '按新要求修改' : '生成效果图';
+  $('cancelGeneration').disabled = !state.jobId;
+  document.querySelectorAll('[data-edit]').forEach((button) => { button.disabled = busy || state.uploading; });
+  updateBrief();
+}
+function showLogin(message = '') {
+  state.user = null;
+  state.run++;
+  $('loginScreen').hidden = false;
+  $('loginError').textContent = message;
+  $('accountButton').disabled = true;
+  $('accountButton').textContent = '请登录';
+  $('accountDialog').close();
+  $('imageDialog').close();
+  $('shareDialog').close();
+  $('shareImage').removeAttribute('src');
+  $('fullImage').removeAttribute('src');
+  shareAsset = { url: null, file: null, pending: null };
+  setBusy(false);
+}
+async function api(path, options = {}) {
+  const response = await fetch(path, {
+    credentials: 'same-origin', ...options,
+    headers: { ...(typeof options.body === 'string' ? { 'Content-Type': 'application/json' } : {}), ...options.headers },
+  });
+  if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('后端响应无效，请检查部署和反向代理。');
+  const data = await response.json();
+  if (!response.ok) {
+    if (response.status === 401 && path !== '/api/login') showLogin('登录已过期，请重新登录。');
+    const error = new Error(data.error || '请求未完成，请稍后重试。');
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+async function refreshMe() {
+  const data = await api('/api/me');
+  state.user = data.user;
+  state.ai = data.ai;
+  $('accountButton').disabled = false;
+  $('accountButton').textContent = `${data.user.name} · 今日剩余 ${Math.max(0, data.user.dailyLimit - data.user.usedToday)} 次`;
+  $('accountSummary').textContent = `${data.user.name}（${data.user.username}），今日已提交 ${data.user.usedToday}/${data.user.dailyLimit} 次。`;
+  $('adminPanel').hidden = data.user.role !== 'admin';
+  $('modeNote').textContent = data.ai.configured ? `AI 效果图 · ${data.ai.imageModel} · 自动保存` : data.ai.imageNotice;
+  $('loginScreen').hidden = true;
+  updateBrief();
+}
 function displayOriginal() {
-  $('preview').src = state.source;
-  $('preview').alt = '上传的现场原照片';
+  state.source = state.current?.source || state.source;
+  $('preview').hidden = !state.source;
+  $('emptyPhoto').hidden = !!state.source;
+  $('changePhoto').hidden = !state.source;
+  if (state.source) $('preview').src = state.source;
+  else $('preview').removeAttribute('src');
+  $('preview').alt = '当前编辑底图';
   $('originalTab').classList.add('selected');
   $('resultTab').classList.remove('selected');
-  $('photoLabel').textContent = '原始现场';
+  $('photoLabel').textContent = state.source ? '当前底图' : '等待上传';
+  updateBrief();
 }
-
-function showVersion(version) {
-  state.current = version;
-  $('preview').src = version.image;
-  $('preview').alt = version.kind === '案例效果' ? '白色发光字门头案例效果图' : '本地排版效果预览';
+function setUploading(value) {
+  state.uploading = value;
+  setBusy(state.busy);
+}
+async function persistWorkspace() {
+  if (!state.source || !state.user) return;
+  const run = state.run;
+  const userId = state.user.id;
+  const source = state.source;
+  const { workspace } = await api('/api/workspace', { method: 'PUT', body: JSON.stringify({
+    source: source.startsWith('/api/media/') || source.startsWith('data:') ? source : await imageDataURL(source),
+    parentId: state.current?.image === source ? state.current.id : null,
+    references: await Promise.all(state.references.map((value) => value.startsWith('/api/media/') || value.startsWith('data:') ? value : imageDataURL(value))),
+    name: $('photoTitle').textContent,
+  }) });
+  if (state.run !== run || state.user?.id !== userId || state.source !== source) return;
+  state.source = workspace.source;
+  state.references = workspace.references;
+  $('preview').src = workspace.source;
+  renderReferences();
+}
+async function saveSelectedWorkspace() {
+  if (state.busy || state.uploading) return;
+  setUploading(true);
+  try { await persistWorkspace(); }
+  catch (error) { toast(`图片已显示，但保存失败：${error.message}`); }
+  finally { setUploading(false); }
+}
+function renderReferences() {
+  $('attachments').replaceChildren();
+  for (const [index, source] of state.references.entries()) {
+    const tile = document.createElement('div');
+    tile.className = 'attachment';
+    const image = document.createElement('img');
+    image.src = source;
+    image.alt = `素材${index + 1}`;
+    const caption = document.createElement('span'); caption.className = 'attachment-caption'; caption.textContent = `素材${index + 1}`;
+    const button = document.createElement('button');
+    button.textContent = '×';
+    button.setAttribute('aria-label', '移除参考素材');
+    button.onclick = () => {
+      if (state.busy || state.uploading) return;
+      state.references = state.references.filter((value) => value !== source);
+      renderReferences();
+      saveSelectedWorkspace();
+    };
+    tile.append(image, caption, button);
+    $('attachments').append(tile);
+  }
+}
+function startFresh(useDemo = false) {
+  if (state.busy) return;
+  state.run++;
+  state.current = null;
+  state.pending = null;
+  state.source = useDemo ? DEMO_PHOTO : null;
+  state.references = [];
+  renderReferences();
+  $('brief').value = useDemo ? DEMO_REQUEST : '';
+  $('photoTitle').textContent = useDemo ? '示例 · 冻品供应链' : '上传需要修改的图片';
+  $('previewHint').textContent = useDemo ? '当前为示例照片' : '上传后会记住你的最新图片';
+  $('resultActions').hidden = true;
+  $('quickShare').hidden = true;
+  $('resultTab').disabled = true;
+  $('generateLabel').textContent = '生成效果图';
+  displayOriginal();
+  updateBrief();
+}
+function showResult(job) {
+  state.current = job;
+  state.source = job.image;
+  $('preview').hidden = false; $('emptyPhoto').hidden = true; $('changePhoto').hidden = false;
+  $('preview').src = job.image;
+  $('preview').alt = 'AI 现场广告效果图';
   $('resultTab').disabled = false;
   $('resultTab').classList.add('selected');
   $('originalTab').classList.remove('selected');
-  $('photoLabel').textContent = `${version.kind} · V${version.number}`;
+  $('photoLabel').textContent = 'AI 效果图';
+  $('photoTitle').textContent = '现场广告 · 效果方案';
   $('resultActions').hidden = false;
+  $('quickShare').hidden = false;
+  const seconds = Math.round((job.finishedAt - job.startedAt) / 1000);
+  $('previewHint').textContent = `已保存到你的账号 · 生成用时 ${seconds} 秒`;
   $('generateLabel').textContent = '按新要求修改';
-  $('previewHint').textContent = version.kind === '案例效果' ? '预先生成的案例效果图，二维码未添加' : '本地排版预览，尚未接入 AI 出图';
+  updateBrief();
   renderHistory();
+  prepareResultFile(job);
 }
-
+function selectVersion(job) {
+  if (state.busy || state.uploading) return;
+  state.pending = null;
+  $('brief').value = job.request;
+  state.references = [...job.references];
+  renderReferences();
+  showResult(job);
+  saveSelectedWorkspace();
+}
+const statusNames = { queued: '排队中', running: '生成中', succeeded: '已完成', failed: '失败', cancelled: '已取消' };
 function renderHistory() {
-  $('historyCount').textContent = state.versions.length;
+  $('historyCount').textContent = state.jobs.length;
   $('historyList').replaceChildren();
-  for (const version of [...state.versions].reverse()) {
+  if (!state.jobs.length) {
+    const empty = document.createElement('p');
+    empty.className = 'empty-history';
+    empty.textContent = '还没有方案，上传照片开始吧。';
+    $('historyList').append(empty);
+  }
+  for (const job of state.jobs) {
     const button = document.createElement('button');
-    button.className = `version-card${version === state.current ? ' current' : ''}`;
+    button.className = `version-card${job.id === state.current?.id ? ' current' : ''}`;
     const image = document.createElement('img');
-    image.src = version.image;
-    image.alt = `方案 ${version.number}`;
+    image.src = job.image || job.source;
+    image.alt = '方案缩略图';
+    image.loading = 'lazy';
     const title = document.createElement('strong');
-    title.textContent = `V${version.number} · ${version.kind}`;
+    title.textContent = `${statusNames[job.state]} · ${new Date(job.createdAt).toLocaleDateString('zh-CN')}`;
     const caption = document.createElement('p');
-    caption.textContent = version.request;
+    caption.textContent = job.error || job.request;
     button.append(image, title, caption);
     button.onclick = () => {
-      state.source = version.source;
-      state.isDemo = version.isDemo;
-      $('brief').value = version.request;
-      $('photoTitle').textContent = state.isDemo ? '冻品供应链 · 现场照片' : '客户现场 · 已上传';
-      updateBrief();
-      showVersion(version);
+      if (state.busy || state.uploading) { toast('请先等待当前图片保存或生成完成'); return; }
+      if (job.state === 'succeeded') selectVersion(job);
+      else if (['queued', 'running'].includes(job.state)) resumeJob(job);
+      else {
+        startFresh();
+        state.source = job.source;
+        state.references = [...job.references];
+        $('brief').value = job.request;
+        renderReferences(); displayOriginal(); updateBrief(); saveSelectedWorkspace();
+        toast(job.error || '此任务已取消，可修改需求后重新生成');
+      }
       $('photoStage').scrollIntoView({ behavior: 'smooth', block: 'center' });
     };
     $('historyList').append(button);
   }
 }
-
-function loadImage(source) {
+async function refreshHistory() {
+  const { jobs } = await api('/api/history');
+  state.jobs = jobs;
+  renderHistory();
+  return jobs;
+}
+function blobDataURL(blob) {
   return new Promise((resolve, reject) => {
-    const image = new Image();
-    image.onload = () => resolve(image);
-    image.onerror = () => reject(new Error('图片读取失败，请换一张 JPG 或 PNG 图片。'));
-    image.src = source;
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error('图片无法读取，请重新上传。'));
+    reader.readAsDataURL(blob);
   });
 }
-
-async function readPhoto(file) {
-  if (!file.type.startsWith('image/')) throw new Error('请选择图片文件。');
-  if (file.size > 20 * 1024 * 1024) throw new Error('图片超过 20 MB，请选择较小的照片。');
+async function imageDataURL(source) {
+  if (source.startsWith('data:')) return source;
+  const response = await fetch(source, { credentials: 'same-origin' });
+  if (!response.ok) throw new Error('照片读取失败，请重新登录或上传。');
+  return blobDataURL(await response.blob());
+}
+async function readPhoto(file, material = false) {
+  if (!file.type.startsWith('image/') || file.size > 20 * 1024 * 1024) throw new Error('请选择 20 MB 以内的图片。');
   const url = URL.createObjectURL(file);
   try {
-    const image = await loadImage(url);
-    const canvas = document.createElement('canvas');
+    const image = await new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('无法读取图片，请使用 JPG 或 PNG 照片。'));
+      img.src = url;
+    });
     const ratio = Math.min(1, 1800 / Math.max(image.naturalWidth, image.naturalHeight));
-    canvas.width = Math.round(image.naturalWidth * ratio);
-    canvas.height = Math.round(image.naturalHeight * ratio);
-    canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL('image/jpeg', .9);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * ratio));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * ratio));
+    const context = canvas.getContext('2d');
+    if (!material) {
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const data = material ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', .88);
+    if (data.length > 8 * 1024 * 1024) throw new Error('压缩后的图片仍过大，请换一张照片。');
+    return data;
   } finally { URL.revokeObjectURL(url); }
 }
-
-function cancelGeneration() {
-  state.run++;
-  state.busy = false;
-  $('processing').hidden = true;
-  $('brief').disabled = false;
-  $('changePhoto').disabled = false;
-  $('generateLabel').textContent = state.current ? '按新要求修改' : '生成效果图';
-  updateBrief();
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+function newRequestKey() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const values = crypto.getRandomValues(new Uint32Array(4));
+  return Array.from(values, (value) => value.toString(16).padStart(8, '0')).join('-');
 }
-
-function reset(useDemo = false) {
-  cancelGeneration();
-  stopVoice();
-  state.source = DEMO_PHOTO;
-  state.isDemo = true;
-  state.current = null;
-  state.versions = [];
-  state.attachments = [];
-  $('attachments').replaceChildren();
-  $('brief').value = useDemo ? DEMO_REQUEST : '';
-  $('photoTitle').textContent = '冻品供应链 · 现场照片';
-  $('previewHint').textContent = '已载入现场案例，可以直接体验';
-  $('resultActions').hidden = true;
-  $('resultTab').disabled = true;
-  $('historyPanel').hidden = true;
-  $('generateLabel').textContent = '生成效果图';
-  displayOriginal();
-  renderHistory();
-  updateBrief();
-}
-
-function parseDesign(request) {
-  const previous = state.current?.design || { left: '湖北四联', text: state.isDemo ? '海燕冻品供应链' : '', color: '#ffffff', glow: true, size: 1, position: .25, scene: '门头' };
-  const design = { ...previous };
-  const quoted = [...request.matchAll(/[“「「\"]([^”」\"]+)[”」\"]/g)].map((match) => match[1]);
-  if (quoted.length >= 2) { design.left = quoted[0]; design.text = quoted[1]; }
-  if (quoted.length === 1) design.text = quoted[0];
-  if (!quoted.length) {
-    const match = request.match(/(?:写上|文字是|内容是|写|叫|改成)[：:\s]*([^，。\n]+)/);
-    if (match && !/^(金色|红色|白色|绿色|蓝色|黑色|发光字|大一点|小一点)$/.test(match[1].trim())) design.text = match[1].replace(/(?:的)?(?:白色|金色|红色)?发光字$/, '').trim();
-  }
-  if (!design.text) throw new Error('请告诉我要放上的文字，例如“门头写春日花店”。');
-  const colors = { 金色: '#f9d27c', 红色: '#f25445', 绿色: '#6ba676', 白色: '#ffffff', 黑色: '#25362c', 蓝色: '#78baff' };
-  for (const [name, value] of Object.entries(colors)) if (request.includes(name)) design.color = value;
-  if (/大一点|放大/.test(request)) design.size = Math.min(1.45, design.size + .15);
-  if (/小一点|缩小/.test(request)) design.size = Math.max(.6, design.size - .15);
-  if (/取消发光|不发光/.test(request)) design.glow = false;
-  else if (/发光/.test(request)) design.glow = true;
-  if (/下移|往下/.test(request)) design.position = Math.min(.8, design.position + .1);
-  if (/上移|往上/.test(request)) design.position = Math.max(.1, design.position - .1);
-  for (const scene of ['背景墙', '玻璃贴', '灯箱', '门头']) if (request.includes(scene)) design.scene = scene;
-  return design;
-}
-
-function makeLettering(text, design, width = 1400, height = 250) {
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  let fontSize = height * .57 * design.size;
-  ctx.font = `700 ${fontSize}px "PingFang SC", "Microsoft YaHei", sans-serif`;
-  fontSize *= Math.min(1, width * .88 / ctx.measureText(text).width);
-  ctx.font = `700 ${fontSize}px "PingFang SC", "Microsoft YaHei", sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#273b4890';
-  for (let offset = 7; offset > 0; offset--) ctx.fillText(text, width / 2 + offset, height / 2 + offset);
-  ctx.fillStyle = design.color;
-  ctx.shadowColor = design.color;
-  ctx.shadowBlur = design.glow ? 14 : 0;
-  ctx.fillText(text, width / 2, height / 2);
-  ctx.shadowBlur = 0;
-  ctx.fillText(text, width / 2, height / 2);
-  return canvas;
-}
-
-// Map a flat text layer to a photographed plane with a projective transform.
-function projectLayer(ctx, layer, corners) {
-  const [p0, p1, p2, p3] = corners;
-  const dx1 = p1[0] - p2[0], dx2 = p3[0] - p2[0];
-  const dy1 = p1[1] - p2[1], dy2 = p3[1] - p2[1];
-  const dx3 = p0[0] - p1[0] + p2[0] - p3[0];
-  const dy3 = p0[1] - p1[1] + p2[1] - p3[1];
-  const divisor = dx1 * dy2 - dx2 * dy1;
-  const g = Math.abs(divisor) < 1e-8 ? 0 : (dx3 * dy2 - dx2 * dy3) / divisor;
-  const h = Math.abs(divisor) < 1e-8 ? 0 : (dx1 * dy3 - dx3 * dy1) / divisor;
-  const a = p1[0] - p0[0] + g * p1[0], b = p3[0] - p0[0] + h * p3[0];
-  const d = p1[1] - p0[1] + g * p1[1], e = p3[1] - p0[1] + h * p3[1];
-  const point = (u, v) => [(a * u + b * v + p0[0]) / (g * u + h * v + 1), (d * u + e * v + p0[1]) / (g * u + h * v + 1)];
-  const columns = 28, rows = 6;
-  function triangle(source, target) {
-    const [s0, s1, s2] = source, [t0, t1, t2] = target;
-    const sx1 = s1[0] - s0[0], sy1 = s1[1] - s0[1], sx2 = s2[0] - s0[0], sy2 = s2[1] - s0[1];
-    const determinant = sx1 * sy2 - sx2 * sy1;
-    const ax = ((t1[0] - t0[0]) * sy2 - (t2[0] - t0[0]) * sy1) / determinant;
-    const bx = ((t2[0] - t0[0]) * sx1 - (t1[0] - t0[0]) * sx2) / determinant;
-    const ay = ((t1[1] - t0[1]) * sy2 - (t2[1] - t0[1]) * sy1) / determinant;
-    const by = ((t2[1] - t0[1]) * sx1 - (t1[1] - t0[1]) * sx2) / determinant;
-    ctx.save();
-    ctx.beginPath(); ctx.moveTo(...t0); ctx.lineTo(...t1); ctx.lineTo(...t2); ctx.closePath(); ctx.clip();
-    ctx.setTransform(ax, ay, bx, by, t0[0] - ax * s0[0] - bx * s0[1], t0[1] - ay * s0[0] - by * s0[1]);
-    ctx.drawImage(layer, 0, 0); ctx.restore();
-  }
-  for (let row = 0; row < rows; row++) for (let column = 0; column < columns; column++) {
-    const u = column / columns, v = row / rows, nextU = (column + 1) / columns, nextV = (row + 1) / rows;
-    const uv = [[u, v], [nextU, v], [nextU, nextV], [u, nextV]];
-    const source = uv.map(([x, y]) => [x * layer.width, y * layer.height]);
-    const target = uv.map(([x, y]) => point(x, y));
-    triangle([source[0], source[1], source[2]], [target[0], target[1], target[2]]);
-    triangle([source[0], source[2], source[3]], [target[0], target[2], target[3]]);
-  }
-}
-
-async function renderLocal(design) {
-  const image = await loadImage(state.source);
-  const canvas = document.createElement('canvas');
-  canvas.width = image.naturalWidth;
-  canvas.height = image.naturalHeight;
-  const ctx = canvas.getContext('2d');
-  const w = canvas.width, h = canvas.height;
-  ctx.drawImage(image, 0, 0);
-  if (state.isDemo) {
-    const scale = (points) => points.map(([x, y]) => [x * w, y * h]);
-    projectLayer(ctx, makeLettering(design.text, design), scale([[.249, .224], [.973, .402], [.973, .451], [.249, .333]]));
-    projectLayer(ctx, makeLettering(design.left, design, 700, 300), scale([[.03, .338], [.218, .214], [.218, .355], [.03, .423]]));
-  } else {
-    const y = design.scene === '背景墙' || design.scene === '玻璃贴' ? .45 : design.position;
-    const layer = makeLettering(design.text, design, Math.round(w * .8), Math.max(90, Math.round(w * .15)));
-    ctx.drawImage(layer, w * .1, h * y - layer.height / 2);
-  }
-  return canvas.toDataURL('image/jpeg', .94);
-}
-
-async function generate() {
-  if (state.busy || !$('brief').value.trim()) return;
-  const request = $('brief').value.trim();
-  let design;
-  try { design = parseDesign(request); } catch (error) { toast(error.message); return; }
-  stopVoice();
-  const run = ++state.run;
-  state.busy = true;
-  $('brief').disabled = true;
-  $('changePhoto').disabled = true;
-  $('generateButton').disabled = true;
-  $('processing').hidden = false;
-  $('progressBar').style.width = '12%';
-  $('progressTitle').textContent = '正在准备预览';
-  $('progressText').textContent = '整理文字、颜色和材质';
-  try {
-    await new Promise((resolve) => setTimeout(resolve, 650));
-    if (run !== state.run) return;
-    $('progressBar').style.width = '58%';
-    const useCase = state.isDemo && request === DEMO_REQUEST && state.attachments.length === 0;
-    $('progressText').textContent = useCase ? '正在载入预先生成的案例效果图' : '正在合成本地文字排版预览';
-    const image = useCase ? 'assets/result.png' : await renderLocal(design);
-    await loadImage(image);
-    await new Promise((resolve) => setTimeout(resolve, 600));
-    if (run !== state.run) return;
-    const version = { image, design, request, source: state.source, isDemo: state.isDemo, kind: useCase ? '案例效果' : '排版预览', number: (state.versions.at(-1)?.number || 0) + 1 };
-    state.versions.push(version);
-    if (state.versions.length > 8) state.versions.shift();
-    showVersion(version);
-    if (state.attachments.length) toast('参考素材已保留。本地排版预览暂未合成参考图，需接入 AI 后处理。');
-    else if (/二维码/.test(request)) toast('当前原型未生成二维码，需上传真实素材并接入合成功能。');
-    else toast(useCase ? '案例效果已载入，可查看对比或继续修改' : '本地排版预览已完成');
-  } catch (error) {
-    if (run === state.run) toast(error.message || '预览未完成，请重试。');
-  } finally {
-    if (run === state.run) {
-      state.busy = false;
-      $('processing').hidden = true;
-      $('brief').disabled = false;
-      $('changePhoto').disabled = false;
-      updateBrief();
+async function pollJob(id, run) {
+  let failures = 0;
+  while (state.user && state.run === run) {
+    let job;
+    try { ({ job } = await api(`/api/jobs/${id}`)); failures = 0; }
+    catch (error) {
+      if (!state.user || state.run !== run) return;
+      if (error.status === 404) { state.jobId = null; setBusy(false); toast(error.message); return; }
+      failures++;
+      $('progressTitle').textContent = '正在恢复连接';
+      $('progressText').textContent = '服务器会继续处理，也可稍后从历史方案查看。预计20秒内出效果图。';
+      await delay(Math.min(10000, failures * 2000));
+      continue;
     }
+    if (state.run !== run) return;
+    progressState = job.state;
+    progressStartedAt = job.startedAt || job.createdAt;
+    updateCountdown();
+    const seconds = Math.max(0, Math.round((Date.now() - job.createdAt) / 1000));
+    $('progressTitle').textContent = job.state === 'queued' ? '正在排队' : '正在生成效果图';
+    $('progressText').textContent = `${job.state === 'queued' ? '等待可用生成通道' : 'AI 正在处理现场照片'} · 已等待 ${seconds} 秒。${seconds < 20 ? '预计20秒内出效果图。' : '本次用时较长，请稍候。'}`;
+    if (['succeeded', 'failed', 'cancelled'].includes(job.state)) {
+      state.jobId = null;
+      setBusy(false);
+      if (job.state === 'succeeded') { showResult(job); focusPhotoStage(); toast('效果图已生成并保存'); }
+      else toast(job.error || '任务已取消。已提交到服务商的请求可能仍会计费。');
+      await Promise.allSettled([refreshMe(), refreshHistory()]);
+      return;
+    }
+    await delay(1800);
   }
 }
-
-function stopVoice() {
-  if (state.recognition) { try { state.recognition.stop(); } catch {} }
-  state.listening = false;
-  $('voiceButton').classList.remove('recording');
-  $('voiceLabel').textContent = '点击说出需求';
+function resumeJob(job) {
+  state.current = null;
+  state.source = job.source;
+  $('brief').value = job.request;
+  state.references = [...job.references];
+  renderReferences();
+  state.jobId = job.id;
+  const run = ++state.run;
+  displayOriginal(); setBusy(true); focusPhotoStage();
+  pollJob(job.id, run).catch((error) => toast(error.message));
 }
-
-function startVoice() {
-  if (state.busy) return;
-  if (state.listening) { stopVoice(); return; }
-  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SpeechRecognition) {
-    $('voiceStatus').textContent = '此浏览器不支持语音识别，可用手机键盘的麦克风输入';
-    $('brief').focus();
-    toast('请点击手机键盘上的麦克风说出需求');
-    return;
+async function generate() {
+  if (state.busy || state.uploading || !state.source || !state.user || !$('brief').value.trim()) return;
+  // The server validates current settings on submission; cached /api/me is display-only.
+  state.jobId = null;
+  setBusy(true);
+  $('progressTitle').textContent = '正在提交';
+  $('progressText').textContent = '正在上传现场照片与设计需求。预计20秒内出效果图。';
+  focusPhotoStage();
+  const run = ++state.run;
+  try {
+    const content = {
+      request: $('brief').value.trim(), parentId: state.current?.image === state.source ? state.current.id : null,
+      source: state.source.startsWith('/api/media/') ? state.source : await imageDataURL(state.source),
+      references: await Promise.all(state.references.map((value) => value.startsWith('/api/media/') ? value : imageDataURL(value))),
+    };
+    const fingerprint = JSON.stringify(content);
+    if (state.pending?.fingerprint !== fingerprint) state.pending = { fingerprint, payload: { ...content, requestKey: newRequestKey() } };
+    const { job } = await api('/api/jobs', { method: 'POST', body: JSON.stringify(state.pending.payload) });
+    state.pending = null;
+    if (state.run !== run) return;
+    state.jobId = job.id;
+    $('cancelGeneration').disabled = false;
+    await pollJob(job.id, run);
+  } catch (error) {
+    if (state.run !== run) return;
+    state.jobId = null; setBusy(false);
+    toast(error.status ? error.message : '提交状态未确认。可重试相同需求，或到历史方案查看。');
+    await Promise.allSettled([refreshHistory(), refreshMe()]);
   }
-  const recognition = new SpeechRecognition();
-  state.recognition = recognition;
-  recognition.lang = 'zh-CN';
-  recognition.continuous = false;
-  recognition.interimResults = true;
-  const before = $('brief').value;
-  let received = false;
-  recognition.onstart = () => {
-    state.listening = true;
-    $('voiceButton').classList.add('recording');
-    $('voiceLabel').textContent = '正在听，点击结束';
-    $('voiceStatus').textContent = '请说出需要放上的文字和设计要求';
-  };
-  recognition.onresult = (event) => {
-    const transcript = Array.from(event.results).map((result) => result[0].transcript).join('');
-    received = true;
-    $('brief').value = `${before}${before ? '，' : ''}${transcript}`.slice(0, 1200);
-    updateBrief();
-  };
-  recognition.onerror = (event) => {
-    const messages = { 'not-allowed': '麦克风未授权，请允许麦克风访问，或直接打字', 'no-speech': '没有听到声音，请再试一次', 'network': '语音识别服务连接失败，可用键盘语音输入', 'audio-capture': '未找到可用麦克风，请改用文字输入' };
-    $('voiceStatus').textContent = messages[event.error] || '语音识别未完成，请重试或打字';
-    stopVoice();
-  };
-  recognition.onend = () => {
-    stopVoice();
-    if (received) $('voiceStatus').textContent = '已转成文字，确认后点击生成';
-  };
-  try { recognition.start(); } catch { stopVoice(); toast('麦克风启动失败，请使用键盘语音输入'); }
 }
-
+async function cancelGeneration() {
+  if (!state.jobId) return;
+  $('cancelGeneration').disabled = true;
+  try { await api(`/api/jobs/${state.jobId}/cancel`, { method: 'POST', body: '{}' }); }
+  catch (error) { toast(error.message); $('cancelGeneration').disabled = false; }
+}
+function renderModelSettings(settings) {
+  state.modelSettings = settings;
+  $('modelSettingsError').textContent = '';
+  const form = $('modelSettingsForm');
+  form.elements.imageProvider.value = settings.imageProvider;
+  $('providerFields').replaceChildren();
+  const fields = [
+    ['baseURL', '接口地址', 'url'], ['apiKey', 'API Key', 'password'],
+    ['imageModel', '图像模型', 'text'],
+    ['quality', '图像质量（可留空）', 'text'], ['size', '图像尺寸（可留空）', 'text'],
+  ];
+  for (const [id, provider] of Object.entries(settings.providers)) {
+    const details = document.createElement('details');
+    details.open = id === settings.imageProvider;
+    const summary = document.createElement('summary');
+    summary.textContent = `${provider.label} · ${provider.hasKey ? '密钥已保存' : '未配置密钥'}`;
+    details.append(summary);
+    for (const [field, labelText, type] of fields) {
+      const label = document.createElement('label'); label.textContent = labelText;
+      const input = document.createElement('input');
+      input.name = `${id}.${field}`; input.type = type;
+      input.maxLength = field === 'apiKey' ? 4096 : field === 'baseURL' ? 500 : 200;
+      input.value = field === 'apiKey' ? '' : provider[field];
+      input.required = ['baseURL', 'imageModel'].includes(field);
+      if (field === 'apiKey') {
+        input.autocomplete = 'new-password';
+        input.placeholder = provider.hasKey ? '已保存，留空保留原密钥' : '填写此供应商的 API Key';
+      }
+      label.append(input); details.append(label);
+    }
+    const clearLabel = document.createElement('label'); clearLabel.className = 'checkbox-label';
+    const clear = document.createElement('input'); clear.type = 'checkbox'; clear.name = `${id}.clearKey`;
+    clearLabel.append(clear, document.createTextNode('清除已保存的密钥'));
+    details.append(clearLabel); $('providerFields').append(details);
+  }
+  function updateCapability() {
+    const provider = settings.providers[form.elements.imageProvider.value];
+    $('imageCapabilityNotice').textContent = provider.imageEditing ? '支持参考照片编辑，实际可用模型以你的接口权限为准。' : settings.imageNotice;
+    $('imageCapabilityNotice').classList.toggle('unsupported', !provider.imageEditing);
+  }
+  form.elements.imageProvider.onchange = updateCapability;
+  updateCapability();
+}
+async function openAccount() {
+  $('accountError').textContent = '';
+  if (!$('accountDialog').open) $('accountDialog').showModal();
+  try {
+    await refreshMe();
+    if (state.user.role !== 'admin') return;
+    const [config, users] = await Promise.all([api('/api/admin/config'), api('/api/admin/users')]);
+    renderModelSettings(config);
+    renderUsers(users.users);
+  } catch (error) { $('accountError').textContent = error.message; }
+}
+function renderUsers(users) {
+  $('userList').replaceChildren();
+  for (const user of users) {
+    const row = document.createElement('div'); row.className = 'user-row';
+    const description = document.createElement('div');
+    const label = document.createElement('strong'); label.textContent = `${user.name} · ${user.username}`;
+    const detail = document.createElement('small'); detail.textContent = `${user.active ? '启用' : '停用'} · 今日 ${user.usedToday}/${user.dailyLimit} 次`;
+    description.append(label, detail); row.append(description);
+    const button = document.createElement('button'); button.textContent = '管理'; button.className = 'user-manage';
+    button.onclick = () => {
+      row.querySelector('.user-editor')?.remove();
+      const form = document.createElement('form'); form.className = 'user-editor settings-form';
+      form.innerHTML = '<label>每日次数<input name="dailyLimit" type="number" min="0" max="1000" required></label><label>重置密码<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" placeholder="留空保留原密码"></label><label class="checkbox-label"><input name="active" type="checkbox">启用账号</label><button class="save-button" type="submit">保存</button>';
+      form.elements.dailyLimit.value = user.dailyLimit;
+      form.elements.active.checked = user.active;
+      if (user.role === 'admin') form.elements.active.disabled = true;
+      form.onsubmit = async (event) => {
+        event.preventDefault();
+        const submit = form.querySelector('[type=submit]'); submit.disabled = true;
+        try {
+          await api(`/api/admin/users/${user.id}`, { method: 'PATCH', body: JSON.stringify({ dailyLimit: Number(form.elements.dailyLimit.value), active: form.elements.active.checked, password: form.elements.password.value || undefined }) });
+          toast('账号已更新');
+          if (user.id === state.user.id && form.elements.password.value) showLogin('密码已更新，请重新登录。');
+          else await openAccount();
+        } catch (error) { $('accountError').textContent = error.message; }
+        finally { submit.disabled = false; }
+      };
+      row.append(form);
+    };
+    row.append(button); $('userList').append(row);
+  }
+}
+$('voiceButton').onclick = () => {
+  if (state.busy || !state.user) return;
+  const input = $('brief');
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+  toast('点击手机输入法中的麦克风，即可说出需求');
+};
 $('brief').addEventListener('input', updateBrief);
 $('generateButton').onclick = generate;
 $('cancelGeneration').onclick = cancelGeneration;
-$('originalTab').onclick = displayOriginal;
-$('resultTab').onclick = () => { if (state.current) showVersion(state.current); };
+$('originalTab').onclick = () => { if (state.busy || state.uploading) return; displayOriginal(); saveSelectedWorkspace(); };
+$('resultTab').onclick = () => { if (state.busy || state.uploading) return; if (state.current) { showResult(state.current); saveSelectedWorkspace(); } };
+$('emptyUpload').onclick = () => { if (!state.busy && !state.uploading) $('photoInput').click(); };
 $('changePhoto').onclick = () => { if (!state.busy) $('photoInput').click(); };
-$('voiceButton').onclick = startVoice;
-$('demoButton').onclick = () => { reset(true); $('photoStage').scrollIntoView({ behavior: 'smooth', block: 'center' }); toast('已载入门头案例，点击生成效果图即可体验'); };
-$('newProject').onclick = () => { reset(); $('photoInput').click(); };
+$('newProject').onclick = () => { if (!state.busy) $('photoInput').click(); };
+$('demoButton').onclick = () => { if (state.busy || state.uploading) return; startFresh(true); saveSelectedWorkspace(); toast('示例照片将通过真实 AI 接口生成并使用额度'); };
 $('workNav').onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
-$('historyNav').onclick = () => {
-  if (!state.versions.length) { toast('生成效果图后，可以在这里查看本次方案'); return; }
+$('historyNav').onclick = async () => {
   $('historyPanel').hidden = false;
+  try { await refreshHistory(); } catch (error) { toast(error.message); }
   $('historyPanel').scrollIntoView({ behavior: 'smooth', block: 'center' });
 };
 $('versionButton').onclick = () => $('historyNav').onclick();
 $('photoInput').onchange = async (event) => {
-  const file = event.target.files[0];
-  event.target.value = '';
-  if (!file) return;
+  const file = event.target.files[0]; event.target.value = '';
+  if (!file || state.busy || state.uploading || !state.user) return;
+  const userId = state.user.id;
+  setUploading(true);
   try {
     const source = await readPhoto(file);
-    cancelGeneration();
-    state.source = source;
-    state.isDemo = false;
-    state.current = null;
-    $('photoTitle').textContent = file.name;
-    $('brief').value = '';
-    $('resultTab').disabled = true;
-    $('resultActions').hidden = true;
-    $('generateLabel').textContent = '生成效果图';
-    $('previewHint').textContent = '照片已上传，输入要放上的文字';
-    displayOriginal();
-    updateBrief();
-    toast('照片已上传。本原型提供本地排版预览，尚未接入 AI 出图。');
+    if (state.user?.id !== userId) return;
+    startFresh(); state.source = source; $('photoTitle').textContent = file.name;
+    displayOriginal(); updateBrief();
+    await persistWorkspace();
+    toast('底图已保存，请输入需要修改的内容');
   } catch (error) { toast(error.message); }
+  finally { setUploading(false); }
 };
-$('attachButton').onclick = () => $('attachmentInput').click();
+$('attachButton').onclick = () => { if (!state.busy && !state.uploading && state.source) $('attachmentInput').click(); else if (!state.source) toast('请先上传需要修改的底图'); };
 $('attachmentInput').onchange = async (event) => {
-  const files = Array.from(event.target.files);
-  event.target.value = '';
-  for (const file of files) {
-    if (state.attachments.length >= 3) { toast('最多添加 3 张参考图'); break; }
-    try {
-      const source = await readPhoto(file);
-      const attachment = { source, name: file.name };
-      state.attachments.push(attachment);
-      const tile = document.createElement('div'); tile.className = 'attachment';
-      const image = document.createElement('img'); image.src = source; image.alt = file.name;
-      const remove = document.createElement('button'); remove.textContent = '×'; remove.setAttribute('aria-label', `移除${file.name}`);
-      remove.onclick = () => { state.attachments = state.attachments.filter((item) => item !== attachment); tile.remove(); };
-      tile.append(image, remove); $('attachments').append(tile);
-    } catch (error) { toast(error.message); }
-  }
-  if (state.attachments.length) toast('参考图已添加。当前原型可查看素材，自动合成需接入 AI。');
+  const files = Array.from(event.target.files); event.target.value = '';
+  if (!files.length || state.busy || state.uploading || !state.source || !state.user) return;
+  const userId = state.user.id;
+  setUploading(true);
+  try {
+    for (const file of files) {
+      if (state.references.length >= 3) { toast('最多添加 3 张二维码或 Logo 素材'); break; }
+      const source = await readPhoto(file, true);
+      if (state.user?.id !== userId) return;
+      state.references.push(source); renderReferences();
+    }
+    await persistWorkspace();
+    toast('素材已保存，请在文字中说明使用哪张素材及放置位置');
+  } catch (error) { toast(error.message); }
+  finally { setUploading(false); }
 };
 document.querySelectorAll('[data-edit]').forEach((button) => {
   button.onclick = () => {
     if (state.busy) return;
     $('brief').value = button.dataset.edit;
-    updateBrief();
-    generate();
+    updateBrief(); generate();
   };
 });
-$('zoomPhoto').onclick = () => { $('fullImage').src = $('preview').src; $('imageDialog').showModal(); };
+function openImage() {
+  if (!state.source) return;
+  $('fullImage').src = $('preview').src;
+  $('imageDialog').classList.remove('zoomed');
+  $('zoomToggle').textContent = '放大 2×';
+  $('zoomToggle').setAttribute('aria-pressed', 'false');
+  $('viewerShare').hidden = !state.current || state.source !== state.current.image;
+  $('imageDialog').showModal();
+  $('imageViewport').scrollTo(0, 0);
+}
+function prepareResultFile(job) {
+  if (shareAsset.url === job.image && shareAsset.pending) return shareAsset.pending;
+  const entry = { url: job.image, file: null, pending: null };
+  shareAsset = entry;
+  entry.pending = (async () => {
+    try {
+      const response = await fetch(job.image, { credentials: 'same-origin', signal: globalThis.AbortSignal?.timeout?.(15000) });
+      if (!response.ok) throw new Error('图片读取失败');
+      const blob = await response.blob();
+      const extension = blob.type.includes('png') ? 'png' : blob.type.includes('webp') ? 'webp' : 'jpg';
+      entry.file = new File([blob], `见效-${job.id.slice(0, 8)}.${extension}`, { type: blob.type });
+      return entry.file;
+    } catch { entry.pending = null; return null; }
+  })();
+  return entry.pending;
+}
+function showShareFallback() {
+  if (!state.current) return;
+  $('shareImage').src = state.current.image;
+  if (!$('shareDialog').open) $('shareDialog').showModal();
+}
+async function shareResult() {
+  if (!state.current) return;
+  const file = shareAsset.url === state.current.image ? shareAsset.file : null;
+  if (file && navigator.share && navigator.canShare?.({ files: [file] })) {
+    try {
+      // File is preloaded so native sharing retains the user's click activation.
+      await navigator.share({ files: [file], title: '现场广告效果图' });
+      return;
+    } catch (error) { if (error.name === 'AbortError') return; }
+  }
+  showShareFallback();
+}
+async function saveResult() {
+  if (!state.current) return;
+  const job = state.current;
+  const file = await prepareResultFile(job);
+  if (!file || state.current?.id !== job.id) { toast('图片读取失败，请重新登录后重试'); return; }
+  const url = URL.createObjectURL(file);
+  const link = document.createElement('a'); link.href = url; link.download = file.name;
+  document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+  toast('已准备保存图片，手机也可长按图片存入相册，再从微信或 QQ 发送');
+}
+$('zoomPhoto').onclick = openImage;
+$('preview').onclick = openImage;
+$('preview').onkeydown = (event) => { if (['Enter', ' '].includes(event.key)) { event.preventDefault(); openImage(); } };
 $('closeDialog').onclick = () => $('imageDialog').close();
 $('imageDialog').onclick = (event) => { if (event.target === $('imageDialog')) $('imageDialog').close(); };
-$('saveButton').onclick = async () => {
-  if (!state.current) return;
-  try {
-    const response = await fetch(state.current.image);
-    if (!response.ok) throw new Error('无法读取图片');
-    const blob = await response.blob();
-    const extension = blob.type.includes('png') ? 'png' : 'jpg';
-    const name = `见效-方案${state.current.number}.${extension}`;
-    const file = new File([blob], name, { type: blob.type });
-    if (navigator.canShare?.({ files: [file] }) && navigator.share) {
-      try { await navigator.share({ files: [file], title: '现场广告效果预览' }); return; }
-      catch (error) { if (error.name === 'AbortError') return; }
-    }
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a'); link.href = url; link.download = name;
-    document.body.append(link); link.click(); link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 30000);
-    toast('图片已准备下载；手机也可放大后长按保存');
-  } catch { toast('保存未完成，请放大图片后长按保存'); }
+$('zoomToggle').onclick = () => {
+  const zoomed = $('imageDialog').classList.toggle('zoomed');
+  $('zoomToggle').textContent = zoomed ? '适应屏幕' : '放大 2×';
+  $('zoomToggle').setAttribute('aria-pressed', String(zoomed));
 };
+$('fullImage').ondblclick = () => $('zoomToggle').click();
+$('shareButton').onclick = shareResult;
+$('quickShare').onclick = shareResult;
+$('stageShare').onclick = shareResult;
+$('viewerShare').onclick = shareResult;
+$('saveButton').onclick = saveResult;
+$('shareDownload').onclick = saveResult;
+$('closeShare').onclick = () => $('shareDialog').close();
+$('shareDialog').onclick = (event) => { if (event.target === $('shareDialog')) $('shareDialog').close(); };
+$('loginForm').onsubmit = async (event) => {
+  event.preventDefault(); $('loginSubmit').disabled = true; $('loginError').textContent = '';
+  try {
+    await api('/api/login', { method: 'POST', body: JSON.stringify({ username: $('loginUsername').value.trim(), password: $('loginPassword').value }) });
+    $('loginPassword').value = ''; await initialize();
+  } catch (error) { $('loginError').textContent = error.message; }
+  finally { $('loginSubmit').disabled = false; }
+};
+$('accountButton').onclick = openAccount;
+$('modelSettingsForm').onsubmit = async (event) => {
+  event.preventDefault();
+  const form = event.target;
+  $('saveModelSettings').disabled = true;
+  $('modelSettingsError').textContent = '';
+  try {
+    const payload = {
+      version: state.modelSettings.version,
+      imageProvider: form.elements.imageProvider.value,
+      providers: {},
+    };
+    for (const id of Object.keys(state.modelSettings.providers)) {
+      const value = {};
+      for (const field of ['baseURL', 'apiKey', 'imageModel', 'quality', 'size']) value[field] = form.elements[`${id}.${field}`].value;
+      value.clearKey = form.elements[`${id}.clearKey`].checked;
+      payload.providers[id] = value;
+    }
+    const saved = await api('/api/admin/config', { method: 'PUT', body: JSON.stringify(payload) });
+    renderModelSettings(saved);
+    await refreshMe();
+    toast('模型配置已保存，新请求立即生效');
+  } catch (error) { $('modelSettingsError').textContent = error.message; }
+  finally { $('saveModelSettings').disabled = false; }
+};
+$('closeAccount').onclick = () => $('accountDialog').close();
+$('logoutButton').onclick = async () => {
+  try {
+    await api('/api/logout', { method: 'POST', body: '{}' });
+    state.jobs = []; state.current = null; state.references = []; state.jobId = null;
+    state.source = null; $('preview').hidden = true; $('emptyPhoto').hidden = false; $('fullImage').src = ''; $('historyList').replaceChildren();
+    showLogin();
+  } catch (error) { $('accountError').textContent = error.message; }
+};
+$('passwordForm').onsubmit = async (event) => {
+  event.preventDefault(); const form = event.target; const button = form.querySelector('button'); button.disabled = true;
+  try {
+    await api('/api/password', { method: 'POST', body: JSON.stringify(Object.fromEntries(new FormData(form))) });
+    form.reset(); showLogin('密码已修改，请重新登录。');
+  } catch (error) { $('accountError').textContent = error.message; }
+  finally { button.disabled = false; }
+};
+$('createUserForm').onsubmit = async (event) => {
+  event.preventDefault(); const form = event.target; const button = form.querySelector('button'); button.disabled = true;
+  try {
+    const values = Object.fromEntries(new FormData(form)); values.dailyLimit = Number(values.dailyLimit);
+    await api('/api/admin/users', { method: 'POST', body: JSON.stringify(values) });
+    form.reset(); toast('销售账号已创建'); await openAccount();
+  } catch (error) { $('accountError').textContent = error.message; }
+  finally { button.disabled = false; }
+};
+async function initialize() {
+  state.run++; state.jobId = null; state.current = null; state.pending = null; state.uploading = true; setBusy(false);
+  await refreshMe();
+  startFresh();
+  const [jobs, { workspace }] = await Promise.all([refreshHistory(), api('/api/workspace')]);
+  if (workspace) {
+    state.source = workspace.source;
+    state.references = workspace.references;
+    state.current = jobs.find((job) => job.id === workspace.parentId) || null;
+    $('photoTitle').textContent = workspace.name;
+    renderReferences();
+    if (state.current && workspace.source === state.current.image) showResult(state.current);
+    else displayOriginal();
+    $('previewHint').textContent = '已恢复你上次使用的图片';
+  } else {
+    const latest = jobs[0];
+    if (latest?.state === 'succeeded') { state.references = latest.references; renderReferences(); showResult(latest); await persistWorkspace(); }
+    else if (latest) { state.source = latest.source; state.references = latest.references; renderReferences(); displayOriginal(); await persistWorkspace(); }
+  }
+  const pending = jobs.find((job) => ['queued', 'running'].includes(job.state));
+  if (pending && (!workspace || pending.source === workspace.source)) resumeJob(pending);
+  state.uploading = false; setBusy(state.busy);
+  updateBrief();
+}
 updateBrief();
+initialize().catch((error) => showLogin(error.status === 401 ? '' : '无法连接后端。请使用 Node.js 服务启动本站，并检查部署配置。'));
